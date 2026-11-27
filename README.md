@@ -37,6 +37,20 @@ The launcher forwards both cache options and their values as supplied. It remove
 
 ## Observed results
 
+### Launcher 0.2.1
+
+Test model: Qwen3.5-9B Q4_K_M. Both K and V used `turbo3`.
+
+| Inference | Context capacity | Input tokens | Result |
+|---|---:|---:|---|
+| CPU | 512 | 27 | HTTP 200, correct answer to `17 + 25` |
+| Partial CUDA offload (4 of 33 layers) | 512 | 27 | HTTP 200, correct answer to `17 + 25` |
+| Partial CUDA offload (4 of 33 layers) | 262,144 | 262,105 | HTTP 200, no truncation, correctly retrieved the code `42817` from the beginning of the prompt |
+
+The long run used 1,600 MiB of KV cache (800 MiB each for K and V), with 200 MiB of KV buffer on CUDA. It took about 61 minutes in this configuration. Full GPU offload and generation with `turbo2` have yet to be tested with 0.2.1.
+
+### Launcher 0.2.0
+
 | K | V | Context | KV cache | Result |
 |---|---|---:|---:|---|
 | `turbo3` | `turbo3` | 65,024 | 396.88 MiB | Qwen3.5-9B loaded and generated text |
