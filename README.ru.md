@@ -60,6 +60,8 @@ dotnet run -c Release --no-build -- --model 'C:\path\to\model.gguf' --host 127.0
 
 ## Источники
 
+Для ошибки `turbo4` в рантайме опубликованы [исходный патч, инструкция по сборке и результаты тестов](RUNTIME-TURBO4.md). На Qwen3.5-9B проверены CPU, смешанный режим и полная выгрузка на RTX 4070 Ti. TriAttention в этих тестах был выключен.
+
 - [atomicmilkshake/llama-cpp-turboquant](https://github.com/atomicmilkshake/llama-cpp-turboquant) — форк, из которого собран проверенный рантайм с TurboQuant и TriAttention.
 - [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) — исходный проект. В [документации сервера](https://github.com/ggml-org/llama.cpp/tree/master/tools/server) описаны `llama-server` и его параметры.
 - [Сборка Windows x64 CUDA 13 на Hugging Face](https://huggingface.co/atomicmilkshake/llama-cpp-turboquant-binaries/blob/main/llama-turboquant-triattention-win-cu13-x64.zip) — архив рантайма, который использовался для проверок. Опубликованная SHA-256 совпадает с хешем локального архива.

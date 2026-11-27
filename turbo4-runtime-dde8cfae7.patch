@@ -1,0 +1,216 @@
+diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
+index cec4855..d842dc3 100644
+--- a/ggml/src/ggml-cpu/ops.cpp
++++ b/ggml/src/ggml-cpu/ops.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "ggml-cpu.h"
+ #include "ggml-impl.h"
++#include "ggml-quants.h"
+ #include "binary-ops.h"
+ #include "simd-gemm.h"
+ #include "ggml.h"
+@@ -4926,12 +4927,11 @@ static void ggml_compute_forward_set_rows_f32(
+ 
+     ggml_from_float_t const from_float = ggml_get_type_traits_cpu(dst->type)->from_float;
+ 
+-    // For turbo types: communicate WHT group size to the quantize function via global
++    // Pass the WHT group size to the quantizer on this worker.
+     if (dst->type == GGML_TYPE_TURBO3_0 || dst->type == GGML_TYPE_TURBO4_0 || dst->type == GGML_TYPE_TURBO2_0) {
+-        extern int turbo3_cpu_wht_group_size;
+         int gs = 0;
+         memcpy(&gs, dst->op_params, sizeof(int));
+-        turbo3_cpu_wht_group_size = (gs == 64 || gs == 128) ? gs : 0;
++        ggml_turbo_set_cpu_wht_group_size(gs);
+     }
+ 
+     for (int64_t i03 = 0; i03 < ne03; ++i03) {
+diff --git a/ggml/src/ggml-quants.h b/ggml/src/ggml-quants.h
+index 051378e..76a9fca 100644
+--- a/ggml/src/ggml-quants.h
++++ b/ggml/src/ggml-quants.h
+@@ -13,6 +13,8 @@ extern "C" {
+ 
+ // NOTE: these functions are defined as GGML_API because they used by the CPU backend
+ 
++GGML_API void ggml_turbo_set_cpu_wht_group_size(int group_size);
++
+ // Quantization
+ GGML_API void quantize_row_q4_0_ref(const float * GGML_RESTRICT x, block_q4_0 * GGML_RESTRICT y, int64_t k);
+ GGML_API void quantize_row_q4_1_ref(const float * GGML_RESTRICT x, block_q4_1 * GGML_RESTRICT y, int64_t k);
+diff --git a/ggml/src/ggml-turbo-quant.c b/ggml/src/ggml-turbo-quant.c
+index 0fc19a2..1677dd0 100644
+--- a/ggml/src/ggml-turbo-quant.c
++++ b/ggml/src/ggml-turbo-quant.c
+@@ -15,8 +15,16 @@
+ #include <assert.h>
+ #include <stdlib.h>
+ 
+-/* Global: WHT group size for CPU quantize path (set by CPU SET_ROWS handler) */
+-int turbo3_cpu_wht_group_size = 0;
++/* Set by CPU SET_ROWS on each worker before quantizing a row. */
++#ifdef _MSC_VER
++static __declspec(thread) int turbo3_cpu_wht_group_size;
++#else
++static _Thread_local int turbo3_cpu_wht_group_size;
++#endif
++
++void ggml_turbo_set_cpu_wht_group_size(int group_size) {
++    turbo3_cpu_wht_group_size = (group_size == 64 || group_size == 128) ? group_size : 0;
++}
+ 
+ /* ---------- constants ---------- */
+ 
+@@ -246,7 +254,6 @@ void quantize_row_turbo3_0_ref(const float * GGML_RESTRICT x, block_turbo3_0 * G
+ 
+     // Read WHT group size from global (set by CPU SET_ROWS handler before each call).
+     // Fallback: 128 if row is 128-aligned, else 64.
+-    extern int turbo3_cpu_wht_group_size;
+     int group_size = turbo3_cpu_wht_group_size;
+     if (group_size != 64 && group_size != 128) {
+         group_size = (k % 128 == 0) ? 128 : 64;
+@@ -341,7 +348,6 @@ size_t quantize_turbo3_0(const float * GGML_RESTRICT src, void * GGML_RESTRICT d
+ void quantize_row_turbo2_0_ref(const float * GGML_RESTRICT x, block_turbo2_0 * GGML_RESTRICT y, int64_t k) {
+     assert(k % QK_TURBO2 == 0);
+ 
+-    extern int turbo3_cpu_wht_group_size;
+     int group_size = turbo3_cpu_wht_group_size;
+     if (group_size != 64 && group_size != 128) {
+         group_size = (k % 128 == 0) ? 128 : 64;
+@@ -453,7 +459,13 @@ void quantize_row_turbo4_0_ref(const float * GGML_RESTRICT x, block_turbo4_0 * G
+ 
+         /* Step 2: Rotate */
+         float rotated[TURBO_D];
++#if TURBO4_USE_4BIT
++        // Match the CUDA cache writer and the attention graph's Q/V transforms.
++        memcpy(rotated, normalized, d * sizeof(float));
++        turbo_cpu_fwht(rotated, d);
++#else
+         matvec(turbo_rotation, normalized, rotated, d);
++#endif
+ 
+ #if TURBO4_USE_4BIT
+         /* Step 3: 4-bit quantization (16 centroids) */
+@@ -544,8 +556,7 @@ void dequantize_row_turbo4_0(const block_turbo4_0 * GGML_RESTRICT x, float * GGM
+     const int d  = QK_TURBO4;
+ 
+ #if TURBO4_USE_4BIT
+-    /* 4-bit PolarQuant: nibble unpack → centroid → inverse rotate → scale */
+-    /* TODO: add proper 4-bit centroid table to C code (currently only in Metal) */
++    /* 4-bit PolarQuant: unpack and scale in the WHT domain. */
+     static const float CENTROIDS_4BIT[16] = {
+         -0.173926f, -0.117195f, -0.089527f, -0.068756f,
+         -0.051262f, -0.035597f, -0.020989f, -0.006938f,
+@@ -554,14 +565,12 @@ void dequantize_row_turbo4_0(const block_turbo4_0 * GGML_RESTRICT x, float * GGM
+     };
+     for (int block = 0; block < nb; block++) {
+         float norm = GGML_FP16_TO_FP32(x[block].norm);
+-        float rotated[QK_TURBO4];
++        float * dst = y + block * d;
++        // Keep the cache in the WHT domain during attention.
+         for (int i = 0; i < d; i++) {
+             uint8_t idx = (x[block].qs[i / 2] >> ((i % 2) * 4)) & 0xF;
+-            rotated[i] = CENTROIDS_4BIT[idx];
++            dst[i] = CENTROIDS_4BIT[idx] * norm;
+         }
+-        float * dst = y + block * d;
+-        matvec(turbo_rotation_t, rotated, dst, d);
+-        for (int i = 0; i < d; i++) dst[i] *= norm;
+     }
+ #else
+     /* Legacy 3-bit + QJL dequant */
+diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
+index 7164b88..f4afd77 100644
+--- a/src/llama-kv-cache.cpp
++++ b/src/llama-kv-cache.cpp
+@@ -21,12 +21,11 @@
+ #define INNERQ_MAX_CHANNELS 128
+ #endif
+ 
+-extern "C" {
+-GGML_API bool  g_innerq_finalized;
+-GGML_API float g_innerq_scale_inv_host[INNERQ_MAX_CHANNELS];
+-GGML_API int   turbo_innerq_needs_tensor_update(void);
+-GGML_API void  turbo_innerq_mark_tensor_updated(void);
+-}
++#ifndef TURBOQUANT_CPU_TEST
++extern float g_innerq_scale_inv_host[INNERQ_MAX_CHANNELS];
++bool turbo_innerq_needs_tensor_update();
++void turbo_innerq_mark_tensor_updated();
++#endif
+ 
+ //
+ // llama_kv_cache
+@@ -2566,6 +2565,7 @@ bool llama_kv_cache_context::apply() {
+     kv->apply_ubatch(sinfos[i_cur], ubatches[i_cur]);
+     n_kv = kv->get_n_kv(sinfos[i_cur]);
+ 
++#ifndef TURBOQUANT_CPU_TEST
+     // InnerQ: check if CUDA calibration finalized and tensor needs update
+     if (kv->get_turbo_innerq_scale_inv() != nullptr && turbo_innerq_needs_tensor_update()) {
+         ggml_tensor * t = kv->get_turbo_innerq_scale_inv();
+@@ -2575,6 +2575,7 @@ bool llama_kv_cache_context::apply() {
+             LLAMA_LOG_INFO("%s: InnerQ scale_inv tensor updated\n", __func__);
+         }
+     }
++#endif
+ 
+     return true;
+ }
+diff --git a/src/llama-triattention.cpp b/src/llama-triattention.cpp
+index 651a254..6b7b113 100644
+--- a/src/llama-triattention.cpp
++++ b/src/llama-triattention.cpp
+@@ -731,6 +731,7 @@ void triattention_free(triattention_state * state) {
+     delete[] state->combined_buf;
+     delete[] state->keep_indices;
+ 
++#ifndef TURBOQUANT_CPU_TEST
+     // Free GPU scoring resources if initialized
+     if (state->d_scores) {
+         triattention_gpu_free_dev(state->d_scores);
+@@ -740,6 +741,7 @@ void triattention_free(triattention_state * state) {
+         triattention_gpu_free((triattention_gpu_state *)state->d_gpu_state);
+         state->d_gpu_state = nullptr;
+     }
++#endif
+ 
+     delete state;
+ }
+@@ -886,6 +888,9 @@ static void triattention_init_gpu(triattention_state * state, ggml_type k_type)
+     if (state->gpu_init_tried) return;
+     state->gpu_init_tried = true;
+ 
++#ifdef TURBOQUANT_CPU_TEST
++    GGML_UNUSED(k_type);
++#else
+     const triattention_calibration * cal = state->cal;
+     const triattention_config & cfg = state->cfg;
+ 
+@@ -929,6 +934,7 @@ static void triattention_init_gpu(triattention_state * state, ggml_type k_type)
+ 
+     fprintf(stderr, "[TriAttention] GPU scoring enabled (k_type=%d, heads=%u)\n",
+             (int)k_type, cal->n_sampled);
++#endif
+ }
+ 
+ int32_t triattention_prune(
+@@ -1163,6 +1169,7 @@ int32_t triattention_prune_impl(
+         triattention_init_gpu(state, k_type);
+     }
+ 
++#ifndef TURBOQUANT_CPU_TEST
+     if (state->use_gpu) {
+         // ---- GPU path ----
+         // Upload the n_decode candidate cell indices + positions to device.
+@@ -1235,7 +1242,9 @@ int32_t triattention_prune_impl(
+         triattention_gpu_free_dev(d_cell_indices);
+         triattention_gpu_free_dev(d_positions);
+ 
+-    } else {
++    } else
++#endif
++    {
+         // ---- CPU fallback path ----
+         for (uint32_t sh = 0; sh < cal->n_sampled; sh++) {
+             const uint32_t layer_idx = cal->sampled_layer[sh];

@@ -60,6 +60,8 @@ These observations were recorded with launcher 0.2.0 in two different configurat
 
 ## Sources
 
+For the tested Windows `turbo4` runtime fix, see the [source patch, build instructions and test results](RUNTIME-TURBO4.md).
+
 - [atomicmilkshake/llama-cpp-turboquant](https://github.com/atomicmilkshake/llama-cpp-turboquant) is the fork used to build the tested TurboQuant + TriAttention runtime.
 - [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) is the upstream project. Its [server documentation](https://github.com/ggml-org/llama.cpp/tree/master/tools/server) describes `llama-server` and its options.
 - [Windows x64 CUDA 13 build on Hugging Face](https://huggingface.co/atomicmilkshake/llama-cpp-turboquant-binaries/blob/main/llama-turboquant-triattention-win-cu13-x64.zip) is the runtime archive used for testing. Its published SHA-256 matches the local archive.
