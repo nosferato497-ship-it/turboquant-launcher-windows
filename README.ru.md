@@ -44,6 +44,12 @@ dotnet run -c Release --no-build -- --model 'C:\path\to\model.gguf' --host 127.0
 
 Прогоны выполнены с лаунчером 0.2.0 при разных конфигурациях, поэтому по этим размерам нельзя сравнивать типы кэша между собой. Тип `turbo2` указан в справке проверенного сервера. Генерацию с ним в этом проекте пока не проверяли.
 
+## Источники
+
+- [atomicmilkshake/llama-cpp-turboquant](https://github.com/atomicmilkshake/llama-cpp-turboquant) — форк, из которого собран проверенный рантайм с TurboQuant и TriAttention.
+- [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) — исходный проект. В [документации сервера](https://github.com/ggml-org/llama.cpp/tree/master/tools/server) описаны `llama-server` и его параметры.
+- [Сборка Windows x64 CUDA 13 на Hugging Face](https://huggingface.co/atomicmilkshake/llama-cpp-turboquant-binaries/blob/main/llama-turboquant-triattention-win-cu13-x64.zip) — архив рантайма, который использовался для проверок. Опубликованная SHA-256 совпадает с хешем локального архива.
+
 В репозитории находятся исходники лаунчера, файл проекта и документация. LM Studio, патч её меню, сторонние исполняемые файлы, модели и исходные журналы в комплект не входят.
 
 Исходники лаунчера распространяются по [лицензии MIT](LICENSE).

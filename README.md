@@ -44,6 +44,12 @@ The launcher forwards both cache options and their values as supplied. It remove
 
 These observations were recorded with launcher 0.2.0 in two different configurations. The cache sizes should not be used as a comparison between quantization types. `turbo2` appeared in the tested server's help but was not validated by a generation run in this project.
 
+## Sources
+
+- [atomicmilkshake/llama-cpp-turboquant](https://github.com/atomicmilkshake/llama-cpp-turboquant) is the fork used to build the tested TurboQuant + TriAttention runtime.
+- [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) is the upstream project. Its [server documentation](https://github.com/ggml-org/llama.cpp/tree/master/tools/server) describes `llama-server` and its options.
+- [Windows x64 CUDA 13 build on Hugging Face](https://huggingface.co/atomicmilkshake/llama-cpp-turboquant-binaries/blob/main/llama-turboquant-triattention-win-cu13-x64.zip) is the runtime archive used for testing. Its published SHA-256 matches the local archive.
+
 This project contains the launcher source and build files. The LM Studio application, menu patch, third-party runtime binaries, model files, and raw logs are excluded.
 
 The launcher source is available under the [MIT License](LICENSE).
