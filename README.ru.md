@@ -2,7 +2,7 @@
 
 [English documentation](README.md)
 
-TurboQuant Launcher 0.2.1 запускает отдельно установленный `llama-server.exe` в Windows. Лаунчер добавляет каталог рантайма и, если он задан, каталог библиотек CUDA в `PATH` дочернего процесса. Он передаёт серверу стандартные потоки ввода и вывода. Windows Job Object завершает сервер при выходе из лаунчера.
+TurboQuant Launcher запускает отдельно установленный `llama-server.exe` в Windows. Лаунчер добавляет каталог рантайма и, если он задан, каталог библиотек CUDA в `PATH` дочернего процесса. Он передаёт серверу стандартные потоки ввода и вывода. Windows Job Object завершает сервер при выходе из лаунчера.
 
 ## Сборка
 
@@ -63,9 +63,17 @@ dotnet run -c Release --no-build -- --model 'C:\path\to\model.gguf' --host 127.0
 Для ошибки `turbo4` в рантайме опубликованы [исходный патч, инструкция по сборке и результаты тестов](RUNTIME-TURBO4.md). На Qwen3.5-9B проверены CPU, смешанный режим и полная выгрузка на RTX 4070 Ti. TriAttention в этих тестах был выключен.
 
 - [atomicmilkshake/llama-cpp-turboquant](https://github.com/atomicmilkshake/llama-cpp-turboquant) — форк, из которого собран проверенный рантайм с TurboQuant и TriAttention.
+- [llama-cpp-turboquant-gemma4, коммит `e93b7c5`](https://github.com/test1111111111111112/llama-cpp-turboquant-gemma4/tree/e93b7c56f0d6f3714250482b6a91a027350d0f78) — исходники проверенного текстового рантайма Gemma 4.
 - [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) — исходный проект. В [документации сервера](https://github.com/ggml-org/llama.cpp/tree/master/tools/server) описаны `llama-server` и его параметры.
 - [Сборка Windows x64 CUDA 13 на Hugging Face](https://huggingface.co/atomicmilkshake/llama-cpp-turboquant-binaries/blob/main/llama-turboquant-triattention-win-cu13-x64.zip) — архив рантайма, который использовался для проверок. Опубликованная SHA-256 совпадает с хешем локального архива.
 
 В репозитории находятся исходники лаунчера, файл проекта и документация. LM Studio, патч её меню, сторонние исполняемые файлы, модели и исходные журналы в комплект не входят.
 
 Исходники лаунчера распространяются по [лицензии MIT](LICENSE).
+# Универсальный лаунчер для Windows
+
+В настройках модели **Load → Engine Override** выберите **CUDA 13 TurboQuant Universal (Experimental) 0.2.2**. Лаунчер определяет архитектуру GGUF и направляет текстовые Qwen3.5 в прежний рантайм TurboQuant, а текстовые Gemma 4 — в сборку для Gemma. Модели с проектором изображений и модели других архитектур запускаются на штатном CUDA 13 llama.cpp 2.83.0 в пределах его совместимости.
+
+Для текстовой Gemma 4 с Turbo4 включите **llama.cpp Arguments Override**, исключите `--mmproj` и задайте `turbo4` для `--cache-type-k` и `--cache-type-v` в дополнительных аргументах. Для работы с изображениями выключите это переопределение, чтобы LM Studio передала проектор и стандартные типы кэша. После переключения перезагрузите модель. Если явно передать `--turboquant-allow-q8-fallback`, лаунчер заменит несовместимые аргументы TurboQuant на `q8_0` и запишет замену в журнал.
+
+Локальная сборка использует `C:\TurboQuant_Test\runtime` и `C:\TurboQuant_Test\runtime-gemma4`. Переменная `TURBOQUANT_RUNTIME_DIR` позволяет явно указать рантайм и отключить автоматический выбор. Установленный локально пункт меню использует .NET 9.

@@ -8,7 +8,7 @@ using System.Threading;
 
 internal static class Program
 {
-    private const string Version = "0.2.1";
+    private const string Version = "0.2.2";
 
     private const string DefaultRuntimeDirectory =
         @"C:\TurboQuant_Test\runtime";
@@ -68,14 +68,12 @@ internal static class Program
 
             string? configuredRuntime = Environment.GetEnvironmentVariable(
                 "TURBOQUANT_RUNTIME_DIR");
-            string runtimeDirectory = Path.GetFullPath(
-                string.IsNullOrWhiteSpace(configuredRuntime)
-                    ? DefaultRuntimeDirectory
-                    : configuredRuntime);
+            RuntimeSelection selection = SelectRuntime(args, configuredRuntime);
+            string runtimeDirectory = selection.Directory;
             string? configuredCuda = Environment.GetEnvironmentVariable(
                 "TURBOQUANT_CUDA_DIR");
             string? cudaDirectory = string.IsNullOrWhiteSpace(configuredCuda)
-                ? null
+                ? selection.VendorDirectory
                 : Path.GetFullPath(configuredCuda);
 
             string executable = Path.Combine(
@@ -94,8 +92,10 @@ internal static class Program
                     "TURBOQUANT_CUDA_DIR does not exist.");
             }
 
-            List<string> translatedArgs =
-                TranslateArguments(args);
+            List<string> translatedArgs = selection.UseStockArguments
+                ? selection.Arguments
+                : TranslateArguments(selection.Arguments.ToArray());
+            Log($"Runtime: {selection.Name}");
 
             string commandLine =
                 BuildCommandLine(executable, translatedArgs);
@@ -246,6 +246,11 @@ internal static class Program
                     $"TurboQuantLauncher Win32 error: " +
                     $"{win32.NativeErrorCode}");
             }
+            else if (ex is UnsupportedCacheException)
+            {
+                Log(ex.Message);
+                Console.Error.WriteLine(ex.Message);
+            }
             else
             {
                 Log($"ERROR: {ex.GetType().Name}");
@@ -383,6 +388,112 @@ internal static class Program
         }
     }
 
+    private sealed record RuntimeSelection(
+        string Name, string Directory, string? VendorDirectory,
+        bool UseStockArguments, List<string> Arguments);
+
+    private sealed class UnsupportedCacheException(string message) : Exception(message);
+
+    private static RuntimeSelection SelectRuntime(string[] args, string? configuredRuntime)
+    {
+        var forwarded = new List<string>(args);
+        if (!string.IsNullOrWhiteSpace(configuredRuntime))
+        {
+            return new("explicit", Path.GetFullPath(configuredRuntime), null, false, forwarded);
+        }
+
+        string? model = null;
+        bool vision = false;
+        bool textOnly = false;
+        bool allowFallback = false;
+        var turboOptions = new List<(int Index, string Option, bool Inline)>();
+        for (int i = 0; i < forwarded.Count; i++)
+        {
+            string arg = forwarded[i];
+            string option = arg.Split('=', 2)[0];
+            switch (option)
+            {
+                case "--turboquant-allow-q8-fallback" when arg == option:
+                    allowFallback = true;
+                    forwarded.RemoveAt(i--);
+                    break;
+                case "-m":
+                case "--model":
+                    model = ReadOptionValue(forwarded, ref i, option);
+                    break;
+                case "--mmproj":
+                case "--mmproj-url":
+                case "-mm":
+                case "-mmu":
+                    _ = ReadOptionValue(forwarded, ref i, option);
+                    vision = true;
+                    break;
+                case "--no-mmproj":
+                case "--no-mmproj-auto":
+                    textOnly = true;
+                    break;
+                case "-ctk":
+                case "-ctv":
+                case "--cache-type-k":
+                case "--cache-type-v":
+                case "-ctkd":
+                case "-ctvd":
+                case "--cache-type-k-draft":
+                case "--cache-type-v-draft":
+                    string value = ReadOptionValue(forwarded, ref i, option);
+                    if (value is "turbo2" or "turbo3" or "turbo4")
+                    {
+                        turboOptions.Add((i, option, arg != option));
+                    }
+                    break;
+            }
+        }
+
+        if (model is null)
+        {
+            return new("legacy", DefaultRuntimeDirectory, null, false, forwarded);
+        }
+
+        vision &= !textOnly;
+        string? architecture = GgufArchitecture.Read(model);
+        if (!vision && architecture is "qwen35" or "qwen35moe")
+        {
+            return new(architecture, DefaultRuntimeDirectory, null, false, forwarded);
+        }
+
+        bool gemmaTurbo4Pair = turboOptions.Count == 2 &&
+            turboOptions.Exists(entry => entry.Option is "-ctk" or "--cache-type-k") &&
+            turboOptions.Exists(entry => entry.Option is "-ctv" or "--cache-type-v") &&
+            turboOptions.TrueForAll(entry => forwarded[entry.Index] == (entry.Inline ? entry.Option + "=turbo4" : "turbo4"));
+        if (!vision && architecture == "gemma4" && (turboOptions.Count == 0 || gemmaTurbo4Pair))
+        {
+            return new("gemma4 text", Path.Combine(Path.GetDirectoryName(DefaultRuntimeDirectory)!, "runtime-gemma4"), null, false, forwarded);
+        }
+
+        if (turboOptions.Count > 0 && !allowFallback)
+        {
+            throw new UnsupportedCacheException(
+                $"TurboQuant cache is unverified for {architecture ?? "unknown architecture"}" +
+                (vision ? " with a vision projector. " : ". ") +
+                "Select a standard cache type or add --turboquant-allow-q8-fallback.");
+        }
+
+        for (int i = turboOptions.Count - 1; i >= 0; i--)
+        {
+            var (index, option, inline) = turboOptions[i];
+            Log($"Explicit cache fallback: {forwarded[index]} -> q8_0");
+            forwarded[index] = "q8_0";
+            if (inline)
+                forwarded.Insert(index, option);
+        }
+
+        string profile = Environment.GetEnvironmentVariable("USERPROFILE") ??
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string backends = Path.Combine(profile, ".lmstudio", "extensions", "backends");
+        return new("stock CUDA 13", Path.Combine(backends, "llama.cpp-win-x86_64-nvidia-cuda13-avx2-2.83.0"),
+            Path.Combine(backends, "vendor", "win-llama-cuda13-vendor-v1"), true, forwarded);
+    }
+
     private static List<string> TranslateArguments(
         string[] args)
     {
@@ -458,7 +569,7 @@ internal static class Program
     }
 
     private static string ReadOptionValue(
-        string[] args,
+        IReadOnlyList<string> args,
         ref int index,
         string option)
     {
@@ -481,7 +592,7 @@ internal static class Program
             return value;
         }
 
-        if (index + 1 >= args.Length ||
+        if (index + 1 >= args.Count ||
             args[index + 1].StartsWith("--"))
         {
             throw new ArgumentException(
